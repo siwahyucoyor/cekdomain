@@ -1,0 +1,70 @@
+#!/bin/bash
+# Domain Security Checker untuk Termux
+# Cek WHOIS, RDAP, DNS, SSL, Umur Domain, VirusTotal
+
+if [ -z "$1" ]; then
+    echo "Usage: $0 domain.com"
+    exit 1
+fi
+
+DOMAIN=$1
+VT_API="MASUKKAN_API_KEY_ANDA_DISINI"
+
+echo "=============================="
+echo "🔍 CEK DOMAIN: $DOMAIN"
+echo "=============================="
+
+# 1. WHOIS (kalau TLD didukung)
+echo -e "\n[ WHOIS INFO ]"
+whois $DOMAIN 2>/dev/null | head -n 20
+
+# 2. RDAP (lebih modern, support semua TLD)
+echo -e "\n[ RDAP INFO ]"
+RDAP=$(curl -s "https://rdap.org/domain/$DOMAIN")
+echo "$RDAP" | jq '{handle, registrarName, events, nameservers}' 2>/dev/null
+
+# Ambil Creation Date
+CREATION=$(echo "$RDAP" | jq -r '.events[]? | select(.eventAction=="registration") | .eventDate' | head -n 1)
+
+if [ -n "$CREATION" ]; then
+    NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    DAYS=$(( ( $(date -d "$NOW" +%s) - $(date -d "$CREATION" +%s) ) / 86400 ))
+    echo -e "\n[ DOMAIN AGE ]"
+    echo "Creation Date : $CREATION"
+    echo "Domain Age    : $DAYS hari (~$((DAYS/30)) bulan)"
+else
+    echo -e "\n[ DOMAIN AGE ]"
+    echo "❌ Tidak bisa ambil Creation Date dari RDAP"
+fi
+
+# 3. DNS Check
+echo -e "\n[ DNS INFO ]"
+dig +short A $DOMAIN
+dig +short NS $DOMAIN
+
+# 4. SSL Certificate Check
+echo -e "\n[ SSL CERT INFO ]"
+echo | openssl s_client -connect ${DOMAIN}:443 -servername ${DOMAIN} 2>/dev/null | openssl x509 -noout -dates -issuer -subject | head -n 5
+
+# 5. VirusTotal Reputation Check
+if [ "$VT_API" != "MASUKKAN_API_KEY_ANDA_DISINI" ]; then
+    echo -e "\n[ VIRUSTOTAL REPUTATION ]"
+    VT=$(curl -s --request GET \
+      --url "https://www.virustotal.com/api/v3/domains/$DOMAIN" \
+      --header "x-apikey: $VT_API")
+
+    POS=$(echo "$VT" | jq '.data.attributes.last_analysis_stats.malicious')
+    SUSP=$(echo "$VT" | jq '.data.attributes.last_analysis_stats.suspicious')
+    HARM=$(echo "$VT" | jq '.data.attributes.last_analysis_stats.harmless')
+
+    echo "Malicious : $POS"
+    echo "Suspicious: $SUSP"
+    echo "Harmless  : $HARM"
+else
+    echo -e "\n[ VIRUSTOTAL REPUTATION ]"
+    echo "❌ API key belum dimasukkan (daftar di virustotal.com)"
+fi
+
+echo "=============================="
+echo "✅ Selesai cek $DOMAIN"
+echo "=============================="
